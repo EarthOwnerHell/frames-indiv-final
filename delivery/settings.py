@@ -54,6 +54,7 @@ INSTALLED_APPS = [
     'homepage',
     'orders',
     'couriers',
+    'api',
 ]
 
 MIDDLEWARE = [
@@ -128,10 +129,12 @@ USE_TZ = True
 STATIC_URL = 'static/'
 STATIC_ROOT = BASE_DIR / 'staticfiles'
 
-# Базовые настройки безопасности для production-окружения (ПР8)
+# Базовые настройки безопасности для production-окружения (ПР8, ПР13)
 if not DEBUG:
     SECURE_CONTENT_TYPE_NOSNIFF = True
     X_FRAME_OPTIONS = 'DENY'
+    SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+    USE_X_FORWARDED_HOST = True
     if os.environ.get('DJANGO_SECURE_SSL', 'False').lower() in ('1', 'true'):
         SECURE_SSL_REDIRECT = True
         SESSION_COOKIE_SECURE = True

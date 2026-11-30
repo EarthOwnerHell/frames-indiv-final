@@ -44,3 +44,13 @@ def fetch_one(sql: str, params: tuple = ()) -> sqlite3.Row | None:
     """Выполнить SELECT-запрос и вернуть первую строку или None."""
     with closing(get_connection()) as conn:
         return conn.execute(sql, params).fetchone()
+
+
+def execute_write(sql: str, params: tuple = ()) -> int:
+    """Выполнить INSERT/UPDATE/DELETE и вернуть lastrowid или rowcount."""
+    with closing(get_connection()) as conn:
+        with conn:
+            cursor = conn.execute(sql, params)
+            if sql.lstrip().upper().startswith("INSERT"):
+                return cursor.lastrowid
+            return cursor.rowcount
