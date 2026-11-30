@@ -1,4 +1,6 @@
-from django.http import HttpRequest, HttpResponse
+import sqlite3
+
+from django.http import HttpRequest, HttpResponse, JsonResponse
 from django.shortcuts import render
 
 from db.database import fetch_all, fetch_one
@@ -31,3 +33,15 @@ def index(request: HttpRequest) -> HttpResponse:
         "couriers_summary": couriers_summary,
     }
     return render(request, "homepage/index.html", context)
+
+
+def health(request: HttpRequest) -> JsonResponse:
+    """Проверка состояния сервиса и доступности SQLite для мониторинга."""
+    try:
+        fetch_one("SELECT 1 AS ok")
+    except sqlite3.Error as exc:
+        return JsonResponse(
+            {"status": "error", "database": str(exc)},
+            status=503,
+        )
+    return JsonResponse({"status": "ok", "database": "ok"})
