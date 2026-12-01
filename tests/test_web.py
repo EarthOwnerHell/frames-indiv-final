@@ -7,40 +7,63 @@ import pytest
 os.environ.setdefault("DJANGO_SETTINGS_MODULE", "delivery.settings")
 django.setup()
 
+from django.conf import settings  # noqa: E402
+from django.core.management import call_command  # noqa: E402
+from django.db import connections  # noqa: E402
 from django.test import Client  # noqa: E402
 from django.test.utils import setup_test_environment  # noqa: E402
+from django.utils import timezone  # noqa: E402
 
-import storage  # noqa: E402
-from db import database, import_json  # noqa: E402
-from models import Courier, Customer, Order  # noqa: E402
+from couriers.models import Courier  # noqa: E402
+from orders.models import Customer, Order  # noqa: E402
 
 setup_test_environment()
 
 
 @pytest.fixture
 def client(tmp_path, monkeypatch):
-    """Клиент Django с временной базой SQLite, заполненной из JSON."""
-    customer = Customer(1, "Иван <b>Петров</b>", "+7 900 111-22-33")
-    courier = Courier(2, "Марат", "велокурьер", is_free=False)
-    free_courier = Courier(3, "Ольга", "пеший курьер")
-    order = Order(10, customer, 6.2, 7.4, 1490.0, True,
-                  datetime(2026, 9, 8, 19, 30), courier)
-    waiting = Order(11, customer, 2.0, 1.0, 300.0, False,
-                    datetime(2026, 9, 9, 10, 0))
+    """Клиент Django с изолированной тестовой SQLite БД для Django ORM."""
+    test_db_path = str(tmp_path / "test_orm.sqlite3")
+    monkeypatch.setitem(settings.DATABASES["default"], "NAME", test_db_path)
+    connections.close_all()
+    call_command("migrate", verbosity=0)
 
-    for name in ("CUSTOMERS_FILE", "COURIERS_FILE", "ORDERS_FILE"):
-        monkeypatch.setattr(storage, name, str(tmp_path / f"{name}.json"))
-    storage.save_customers(storage.CUSTOMERS_FILE, [customer])
-    storage.save_couriers(storage.COURIERS_FILE, [courier, free_courier])
-    storage.save_orders(storage.ORDERS_FILE, [order, waiting])
+    customer = Customer.objects.create(
+        id=1, name="Иван <b>Петров</b>", phone="+7 900 111-22-33"
+    )
+    courier = Courier.objects.create(
+        id=2, name="Марат", type="велокурьер", is_free=False
+    )
+    Courier.objects.create(
+        id=3, name="Ольга", type="пеший курьер", is_free=True
+    )
+    Order.objects.create(
+        id=10,
+        customer=customer,
+        courier=courier,
+        distance_km=6.2,
+        weight=7.4,
+        goods_sum=1490.0,
+        payment_is_online=True,
+        created_at=timezone.make_aware(datetime(2026, 9, 8, 19, 30)),
+    )
+    Order.objects.create(
+        id=11,
+        customer=customer,
+        courier=None,
+        distance_km=2.0,
+        weight=1.0,
+        goods_sum=300.0,
+        payment_is_online=False,
+        created_at=timezone.make_aware(datetime(2026, 9, 9, 10, 0)),
+    )
 
-    monkeypatch.setattr(database, "DB_PATH", str(tmp_path / "test.sqlite"))
-    import_json.main()
-    return Client()
+    yield Client()
+    connections.close_all()
 
 
 @pytest.mark.parametrize("url", [
-    "/", "/orders/", "/couriers/", "/orders/statistics/",
+    "/", "/orders/", "/orders/create/", "/couriers/", "/orders/statistics/",
     "/couriers/available/",
 ])
 def test_pages_open(client, url):
@@ -85,7 +108,9 @@ def test_unknown_id_returns_404(client, url):
 @pytest.mark.parametrize("url, template", [
     ("/", "homepage/index.html"),
     ("/orders/", "orders/order_list.html"),
+    ("/orders/create/", "orders/order_form.html"),
     ("/orders/10/", "orders/order_detail.html"),
+    ("/orders/10/edit/", "orders/order_form.html"),
     ("/couriers/", "couriers/courier_list.html"),
     ("/couriers/2/", "couriers/courier_detail.html"),
     ("/orders/statistics/", "orders/statistics.html"),
@@ -105,17 +130,8 @@ def test_base_template_links_static_files(client):
     assert "/static/homepage/img/logo.png" in html
 
 
-def test_not_found_page_uses_template(client):
-    response = client.get("/orders/999/")
-    assert "Заказ не найден" in response.content.decode()
-    assert "orders/order_detail.html" in [t.name for t in response.templates]
-
-
 def test_pages_show_current_database_data(client):
-    conn = database.get_connection()
-    conn.execute("UPDATE couriers SET name = 'Марат Иванов' WHERE id = 2")
-    conn.commit()
-    conn.close()
+    Courier.objects.filter(pk=2).update(name="Марат Иванов")
     assert "Марат Иванов" in client.get("/couriers/").content.decode()
     assert "Марат Иванов" in client.get("/orders/10/").content.decode()
 
@@ -157,7 +173,7 @@ def test_statistics_page_aggregates(client):
     load = {row["name"]: row["orders_count"]
             for row in context["by_courier"]}
     assert load == {"Марат": 1, "Ольга": 0}
-    assert [row["id"] for row in context["waiting_orders"]] == [11]
+    assert [row.id for row in context["waiting_orders"]] == [11]
     assert [row["customer_name"]
             for row in context["regular_customers"]] == ["Иван <b>Петров</b>"]
 

@@ -1,38 +1,35 @@
+"""Представления главной страницы и проверки состояния сервиса."""
+
 import sqlite3
 
-from django.http import HttpRequest, HttpResponse, JsonResponse
-from django.shortcuts import render
+from django.db.models import Count, Q
+from django.http import HttpRequest, JsonResponse
+from django.views.generic import TemplateView
 
-from db.database import fetch_all, fetch_one
+from couriers.models import Courier
+from db.database import fetch_one
+from delivery.utils import DataMixin
+from orders.models import Order
 
 
-def index(request: HttpRequest) -> HttpResponse:
+class HomePageView(DataMixin, TemplateView):
     """Главная страница: описание сервиса, сводка и последние заказы."""
-    latest_orders = fetch_all("""
-        SELECT
-            id,
-            strftime('%d.%m.%Y %H:%M', created_at) AS created_at_display,
-            goods_sum,
-            CASE
-                WHEN is_cancelled = 1 THEN 'отменён'
-                WHEN courier_id IS NULL THEN 'ожидает курьера'
-                ELSE 'передан курьеру'
-            END AS status
-        FROM orders
-        ORDER BY created_at DESC
-        LIMIT 3
-    """)
-    couriers_summary = fetch_one("""
-        SELECT
-            COUNT(*) AS couriers_count,
-            SUM(is_free) AS free_count
-        FROM couriers
-    """)
-    context = {
-        "latest_orders": latest_orders,
-        "couriers_summary": couriers_summary,
-    }
-    return render(request, "homepage/index.html", context)
+
+    template_name = "homepage/index.html"
+    title_page = "Главная – Сервис доставки"
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        latest_orders = Order.objects.with_relations().order_by("-created_at")[:3]
+        couriers_summary = Courier.objects.aggregate(
+            couriers_count=Count("id"),
+            free_count=Count("id", filter=Q(is_free=True)),
+        )
+        return self.get_mixin_context(
+            context,
+            latest_orders=latest_orders,
+            couriers_summary=couriers_summary,
+        )
 
 
 def health(request: HttpRequest) -> JsonResponse:

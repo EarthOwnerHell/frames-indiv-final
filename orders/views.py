@@ -1,36 +1,39 @@
+"""Классовые представления приложения заказов."""
+
 import sqlite3
 from datetime import datetime
 
-from django.http import HttpRequest, HttpResponse
-from django.shortcuts import render
+from django.db.models import Avg, Case, CharField, Count, F, FloatField, Q, Sum, Value, When
+from django.db.models.functions import Coalesce, Round
+from django.urls import reverse_lazy
+from django.views.generic import CreateView, DetailView, ListView, TemplateView, UpdateView
 
-from db.database import fetch_all, fetch_one
-from models import Courier, Customer, Order
-from models.orders import payment_method_name
+from couriers.models import Courier
+from delivery.utils import DataMixin
+from models import Courier as DomainCourier, Customer as DomainCustomer, Order as DomainOrder
+
+from .forms import OrderFilterForm, OrderForm
+from .models import Customer, Order
 
 # Минимальное число активных заказов, начиная с которого клиент
 # считается постоянным (строго больше этого значения)
 REGULAR_CUSTOMER_MIN_ORDERS = 1
 
 
-def order_from_row(row: sqlite3.Row) -> Order:
-    """Собрать объект Order со связанными Customer и Courier из строки.
-
-    Расчёты по заказу (зона, стоимость доставки, сроки, трек-номер)
-    остаются в методах Order и не дублируются в SQL.
-    """
-    customer = Customer(
+def order_from_row(row: sqlite3.Row) -> DomainOrder:
+    """Собрать объект Order со связанными Customer и Courier из строки SQLite."""
+    customer = DomainCustomer(
         row["customer_id"], row["customer_name"], row["customer_phone"]
     )
     courier = None
     if row["courier_id"] is not None:
-        courier = Courier(
+        courier = DomainCourier(
             row["courier_id"],
             row["courier_name"],
             row["courier_type"],
             is_free=bool(row["courier_is_free"]),
         )
-    order = Order(
+    order = DomainOrder(
         order_id=row["id"],
         customer=customer,
         distance_km=row["distance_km"],
@@ -44,155 +47,232 @@ def order_from_row(row: sqlite3.Row) -> Order:
     return order
 
 
-def orders(request: HttpRequest) -> HttpResponse:
-    """Страница /orders/: заказы с именами клиента и курьера."""
-    orders_list = fetch_all("""
-        SELECT
-            orders.id,
-            strftime('%d.%m.%Y %H:%M', orders.created_at)
-                AS created_at_display,
-            customers.name AS customer_name,
-            couriers.name AS courier_name,
-            orders.goods_sum,
-            CASE
-                WHEN orders.is_cancelled = 1 THEN 'отменён'
-                WHEN orders.courier_id IS NULL THEN 'ожидает курьера'
-                ELSE 'передан курьеру'
-            END AS status
-        FROM orders
-        JOIN customers
-            ON orders.customer_id = customers.id
-        LEFT JOIN couriers
-            ON orders.courier_id = couriers.id
-        ORDER BY orders.created_at DESC
-    """)
-    context = {
-        "orders": orders_list,
-    }
-    return render(request, "orders/order_list.html", context)
+class OrderListView(DataMixin, ListView):
+    """Страница /orders/: список заказов с фильтрацией и пагинацией."""
+
+    model = Order
+    template_name = "orders/order_list.html"
+    context_object_name = "orders"
+    title_page = "Заказы – Сервис доставки"
+    allow_empty = True
+
+    def get_queryset(self):
+        queryset = Order.objects.with_relations().order_by("-created_at")
+        self.filter_form = OrderFilterForm(self.request.GET or None)
+        if self.filter_form.is_valid():
+            q = self.filter_form.cleaned_data.get("q", "").strip()
+            status = self.filter_form.cleaned_data.get("status", "")
+            if q:
+                queryset = queryset.filter(
+                    Q(customer__name__icontains=q)
+                    | Q(courier__name__icontains=q)
+                )
+            if status == "waiting":
+                queryset = queryset.filter(
+                    is_cancelled=False, courier__isnull=True
+                )
+            elif status == "assigned":
+                queryset = queryset.filter(
+                    is_cancelled=False, courier__isnull=False
+                )
+            elif status == "cancelled":
+                queryset = queryset.filter(is_cancelled=True)
+        return queryset
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        return self.get_mixin_context(
+            context,
+            filter_form=self.filter_form,
+        )
 
 
-def order_detail(request: HttpRequest, order_id: int) -> HttpResponse:
+class OrderDetailView(DataMixin, DetailView):
     """Страница /orders/<id>/: карточка заказа или 404."""
-    row = fetch_one("""
-        SELECT
-            orders.id,
-            orders.distance_km,
-            orders.weight,
-            orders.goods_sum,
-            orders.payment_is_online,
-            orders.created_at,
-            orders.is_cancelled,
-            customers.id AS customer_id,
-            customers.name AS customer_name,
-            customers.phone AS customer_phone,
-            couriers.id AS courier_id,
-            couriers.name AS courier_name,
-            couriers.type AS courier_type,
-            couriers.is_free AS courier_is_free
-        FROM orders
-        JOIN customers
-            ON orders.customer_id = customers.id
-        LEFT JOIN couriers
-            ON orders.courier_id = couriers.id
-        WHERE orders.id = ?
-    """, (order_id,))
-    order = order_from_row(row) if row is not None else None
-    context = {
-        "order": order,
-        "payment_method": (
-            payment_method_name(order.payment_is_online) if order else ""
-        ),
-    }
-    return render(
-        request,
-        "orders/order_detail.html",
-        context,
-        status=404 if order is None else 200,
-    )
+
+    model = Order
+    template_name = "orders/order_detail.html"
+    context_object_name = "order"
+    pk_url_kwarg = "order_id"
+
+    def get_queryset(self):
+        return Order.objects.with_relations()
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        return self.get_mixin_context(
+            context,
+            title=f"Заказ #{self.object.pk} – Сервис доставки",
+            payment_method=self.object.payment_method,
+        )
 
 
-def statistics(request: HttpRequest) -> HttpResponse:
+class _OrderCourierValidationMixin:
+    """Общая проверка назначения курьера для CreateView и UpdateView."""
+
+    def _validate_courier_assignment(self, form, exclude_pk=None):
+        courier = form.cleaned_data.get("courier")
+        weight = form.cleaned_data["weight"]
+        is_cancelled = form.cleaned_data.get("is_cancelled", False)
+        if courier is None or is_cancelled:
+            return True
+
+        if courier.type == Courier.CourierType.FOOT and weight > 5.0:
+            form.add_error(
+                "courier",
+                "Пеший курьер не может доставлять заказы тяжелее 5 кг.",
+            )
+            return False
+
+        conflict_qs = Order.objects.active().filter(courier=courier)
+        if exclude_pk is not None:
+            conflict_qs = conflict_qs.exclude(pk=exclude_pk)
+        if conflict_qs.exists():
+            form.add_error(
+                "courier",
+                "Этот курьер уже занят другим активным заказом.",
+            )
+            return False
+        return True
+
+
+class OrderCreateView(_OrderCourierValidationMixin, DataMixin, CreateView):
+    """Создание нового заказа с помощью CreateView."""
+
+    model = Order
+    form_class = OrderForm
+    template_name = "orders/order_form.html"
+    success_url = reverse_lazy("orders:orders")
+    title_page = "Новый заказ – Сервис доставки"
+
+    def form_valid(self, form):
+        if not self._validate_courier_assignment(form):
+            return self.form_invalid(form)
+        return super().form_valid(form)
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        return self.get_mixin_context(context, is_edit=False)
+
+
+class OrderUpdateView(_OrderCourierValidationMixin, DataMixin, UpdateView):
+    """Редактирование заказа с помощью UpdateView."""
+
+    model = Order
+    form_class = OrderForm
+    template_name = "orders/order_form.html"
+    pk_url_kwarg = "order_id"
+    success_url = reverse_lazy("orders:orders")
+
+    def form_valid(self, form):
+        if not self._validate_courier_assignment(
+            form, exclude_pk=self.object.pk
+        ):
+            return self.form_invalid(form)
+        return super().form_valid(form)
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        return self.get_mixin_context(
+            context,
+            title=f"Редактирование заказа #{self.object.pk} – Сервис доставки",
+            is_edit=True,
+        )
+
+
+class OrderStatisticsView(DataMixin, TemplateView):
     """Страница /orders/statistics/: сводные показатели по заказам."""
-    summary = fetch_one("""
-        SELECT
-            COUNT(*) AS orders_count,
-            ROUND(SUM(goods_sum), 2) AS goods_total,
-            ROUND(AVG(goods_sum), 2) AS goods_avg
-        FROM orders
-        WHERE is_cancelled = 0
-    """)
-    by_status = fetch_all("""
-        SELECT
-            CASE
-                WHEN is_cancelled = 1 THEN 'отменён'
-                WHEN courier_id IS NULL THEN 'ожидает курьера'
-                ELSE 'передан курьеру'
-            END AS status,
-            COUNT(*) AS orders_count
-        FROM orders
-        GROUP BY status
-        ORDER BY orders_count DESC
-    """)
-    by_courier = fetch_all("""
-        SELECT
-            couriers.id,
-            couriers.name,
-            couriers.type,
-            COUNT(orders.id) AS orders_count,
-            COUNT(CASE WHEN orders.is_cancelled = 0 THEN 1 END)
-                AS active_count
-        FROM couriers
-        LEFT JOIN orders
-            ON couriers.id = orders.courier_id
-        GROUP BY couriers.id, couriers.name, couriers.type
-        ORDER BY orders_count DESC, couriers.name
-    """)
-    by_customer = fetch_all("""
-        SELECT
-            customers.name AS customer_name,
-            COUNT(orders.id) AS orders_count,
-            ROUND(COALESCE(SUM(orders.goods_sum), 0), 2) AS goods_total
-        FROM customers
-        LEFT JOIN orders
-            ON customers.id = orders.customer_id
-            AND orders.is_cancelled = 0
-        GROUP BY customers.id, customers.name
-        ORDER BY goods_total DESC
-    """)
-    regular_customers = fetch_all("""
-        SELECT
-            customers.name AS customer_name,
-            COUNT(orders.id) AS orders_count
-        FROM customers
-        JOIN orders
-            ON customers.id = orders.customer_id
-        WHERE orders.is_cancelled = 0
-        GROUP BY customers.id, customers.name
-        HAVING COUNT(orders.id) > ?
-        ORDER BY orders_count DESC
-    """, (REGULAR_CUSTOMER_MIN_ORDERS,))
-    waiting_orders = fetch_all("""
-        SELECT
-            orders.id,
-            strftime('%d.%m.%Y %H:%M', orders.created_at)
-                AS created_at_display,
-            customers.name AS customer_name,
-            orders.weight
-        FROM orders
-        JOIN customers
-            ON orders.customer_id = customers.id
-        WHERE orders.courier_id IS NULL
-          AND orders.is_cancelled = 0
-        ORDER BY orders.created_at
-    """)
-    context = {
-        "summary": summary,
-        "by_status": by_status,
-        "by_courier": by_courier,
-        "by_customer": by_customer,
-        "regular_customers": regular_customers,
-        "regular_min_orders": REGULAR_CUSTOMER_MIN_ORDERS,
-        "waiting_orders": waiting_orders,
-    }
-    return render(request, "orders/statistics.html", context)
+
+    template_name = "orders/statistics.html"
+    title_page = "Статистика заказов – Сервис доставки"
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        summary_raw = Order.objects.active().aggregate(
+            orders_count=Count("id"),
+            goods_total=Coalesce(Sum("goods_sum"), Value(0.0), output_field=FloatField()),
+            goods_avg=Coalesce(Avg("goods_sum"), Value(0.0), output_field=FloatField()),
+        )
+        summary = {
+            "orders_count": summary_raw["orders_count"],
+            "goods_total": round(summary_raw["goods_total"], 2),
+            "goods_avg": round(summary_raw["goods_avg"], 2),
+        }
+
+        by_status = list(
+            Order.objects.annotate(
+                status_label=Case(
+                    When(is_cancelled=True, then=Value("отменён")),
+                    When(courier__isnull=True, then=Value("ожидает курьера")),
+                    default=Value("передан курьеру"),
+                    output_field=CharField(),
+                )
+            )
+            .values(status=F("status_label"))
+            .annotate(orders_count=Count("id"))
+            .order_by("-orders_count")
+        )
+
+        by_courier = list(
+            Courier.objects.annotate(
+                orders_count=Count("orders"),
+                active_count=Count(
+                    "orders", filter=Q(orders__is_cancelled=False)
+                ),
+            )
+            .values("id", "name", "type", "orders_count", "active_count")
+            .order_by("-orders_count", "name")
+        )
+
+        by_customer = list(
+            Customer.objects.annotate(
+                orders_count=Count(
+                    "orders", filter=Q(orders__is_cancelled=False)
+                ),
+                goods_total=Round(
+                    Coalesce(
+                        Sum(
+                            "orders__goods_sum",
+                            filter=Q(orders__is_cancelled=False),
+                        ),
+                        Value(0.0),
+                        output_field=FloatField(),
+                    ),
+                    2,
+                ),
+            )
+            .values(
+                "orders_count",
+                "goods_total",
+                customer_name=F("name"),
+            )
+            .order_by("-goods_total")
+        )
+
+        regular_customers = list(
+            Customer.objects.annotate(
+                orders_count=Count(
+                    "orders", filter=Q(orders__is_cancelled=False)
+                )
+            )
+            .filter(orders_count__gt=REGULAR_CUSTOMER_MIN_ORDERS)
+            .values("orders_count", customer_name=F("name"))
+            .order_by("-orders_count")
+        )
+
+        waiting_orders = list(
+            Order.objects.waiting()
+            .with_relations()
+            .order_by("created_at")
+        )
+
+        return self.get_mixin_context(
+            context,
+            summary=summary,
+            by_status=by_status,
+            by_courier=by_courier,
+            by_customer=by_customer,
+            regular_customers=regular_customers,
+            regular_min_orders=REGULAR_CUSTOMER_MIN_ORDERS,
+            waiting_orders=waiting_orders,
+        )

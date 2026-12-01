@@ -5,7 +5,11 @@ from . import views
 app_name = "couriers"
 
 urlpatterns = [
-    path("", views.couriers, name="couriers"),
-    path("available/", views.available, name="available"),
-    path("<int:courier_id>/", views.courier_detail, name="courier_detail"),
+    path("", views.CourierListView.as_view(), name="couriers"),
+    path("available/", views.AvailableCouriersView.as_view(), name="available"),
+    path(
+        "<int:courier_id>/",
+        views.CourierDetailView.as_view(),
+        name="courier_detail",
+    ),
 ]

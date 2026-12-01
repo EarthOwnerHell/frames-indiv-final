@@ -1,11 +1,11 @@
 {% extends "base.html" %}
 
-{% block title %}Курьеры – Сервис доставки{% endblock %}
+{% block title %}{{ title|default:"Курьеры – Сервис доставки" }}{% endblock %}
 
 {% block content %}
     <h1>Курьеры</h1>
     <p class="text-muted">
-        Всего курьеров: {{ couriers|length }} ·
+        Всего курьеров: {{ page_obj.paginator.count|default:couriers|length }} ·
         <a href="{% url 'couriers:available' %}">подобрать свободного курьера</a>
     </p>
 
@@ -14,4 +14,26 @@
     {% empty %}
         <p>Курьеров пока нет</p>
     {% endfor %}
+
+    {% if is_paginated %}
+        <nav aria-label="Навигация по страницам" class="mt-3">
+            <ul class="pagination">
+                {% if page_obj.has_previous %}
+                    <li class="page-item">
+                        <a class="page-link" href="{% querystring page=page_obj.previous_page_number %}">Предыдущая</a>
+                    </li>
+                {% endif %}
+                {% for num in page_obj.paginator.page_range %}
+                    <li class="page-item {% if num == page_obj.number %}active{% endif %}">
+                        <a class="page-link" href="{% querystring page=num %}">{{ num }}</a>
+                    </li>
+                {% endfor %}
+                {% if page_obj.has_next %}
+                    <li class="page-item">
+                        <a class="page-link" href="{% querystring page=page_obj.next_page_number %}">Следующая</a>
+                    </li>
+                {% endif %}
+            </ul>
+        </nav>
+    {% endif %}
 {% endblock %}

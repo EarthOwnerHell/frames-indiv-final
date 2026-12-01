@@ -1,21 +1,20 @@
 {% extends "base.html" %}
 
 {% block title %}
-    {% if order %}
-        Заказ #{{ order.id }} – Сервис доставки
-    {% else %}
-        Заказ не найден – Сервис доставки
-    {% endif %}
+    {% if title %}{{ title }}{% elif order %}Заказ #{{ order.id }} – Сервис доставки{% else %}Заказ не найден – Сервис доставки{% endif %}
 {% endblock %}
 
 {% block content %}
     {% if order %}
         <div class="card detail-card">
             <div class="card-body">
-                <h1 class="h4 card-title">
-                    Заказ #{{ order.id }}
-                    {% include "orders/includes/order_status.html" %}
-                </h1>
+                <div class="d-flex justify-content-between align-items-start">
+                    <h1 class="h4 card-title">
+                        Заказ #{{ order.id }}
+                        {% include "orders/includes/order_status.html" %}
+                    </h1>
+                    <a href="{% url 'orders:order_update' order.id %}" class="btn btn-sm btn-outline-primary">Редактировать</a>
+                </div>
                 <p class="card-text text-muted">Трек-номер: {{ order.tracking_number }}</p>
                 <dl class="row mb-0">
                     <dt class="col-sm-4">Клиент</dt>
