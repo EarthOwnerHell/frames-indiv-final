@@ -19,3 +19,5 @@ Thumbs.db
 # Логи и локальные данные
 *.log
 *.sqlite3
+.pytest_cache/
+sent_emails/

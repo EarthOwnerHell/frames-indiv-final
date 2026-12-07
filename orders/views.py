@@ -1,8 +1,7 @@
-"""Классовые представления приложения заказов."""
-
 import sqlite3
 from datetime import datetime
 
+from django.contrib.auth.mixins import LoginRequiredMixin
 from django.db.models import Avg, Case, CharField, Count, F, FloatField, Q, Sum, Value, When
 from django.db.models.functions import Coalesce, Round
 from django.urls import reverse_lazy
@@ -47,7 +46,7 @@ def order_from_row(row: sqlite3.Row) -> DomainOrder:
     return order
 
 
-class OrderListView(DataMixin, ListView):
+class OrderListView(LoginRequiredMixin, DataMixin, ListView):
     """Страница /orders/: список заказов с фильтрацией и пагинацией."""
 
     model = Order
@@ -57,7 +56,11 @@ class OrderListView(DataMixin, ListView):
     allow_empty = True
 
     def get_queryset(self):
-        queryset = Order.objects.with_relations().order_by("-created_at")
+        queryset = (
+            Order.objects.with_relations()
+            .filter(user=self.request.user)
+            .order_by("-created_at")
+        )
         self.filter_form = OrderFilterForm(self.request.GET or None)
         if self.filter_form.is_valid():
             q = self.filter_form.cleaned_data.get("q", "").strip()
@@ -87,7 +90,7 @@ class OrderListView(DataMixin, ListView):
         )
 
 
-class OrderDetailView(DataMixin, DetailView):
+class OrderDetailView(LoginRequiredMixin, DataMixin, DetailView):
     """Страница /orders/<id>/: карточка заказа или 404."""
 
     model = Order
@@ -96,7 +99,7 @@ class OrderDetailView(DataMixin, DetailView):
     pk_url_kwarg = "order_id"
 
     def get_queryset(self):
-        return Order.objects.with_relations()
+        return Order.objects.with_relations().filter(user=self.request.user)
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
@@ -136,7 +139,9 @@ class _OrderCourierValidationMixin:
         return True
 
 
-class OrderCreateView(_OrderCourierValidationMixin, DataMixin, CreateView):
+class OrderCreateView(
+    LoginRequiredMixin, _OrderCourierValidationMixin, DataMixin, CreateView
+):
     """Создание нового заказа с помощью CreateView."""
 
     model = Order
@@ -148,6 +153,7 @@ class OrderCreateView(_OrderCourierValidationMixin, DataMixin, CreateView):
     def form_valid(self, form):
         if not self._validate_courier_assignment(form):
             return self.form_invalid(form)
+        form.instance.user = self.request.user
         return super().form_valid(form)
 
     def get_context_data(self, **kwargs):
@@ -155,7 +161,9 @@ class OrderCreateView(_OrderCourierValidationMixin, DataMixin, CreateView):
         return self.get_mixin_context(context, is_edit=False)
 
 
-class OrderUpdateView(_OrderCourierValidationMixin, DataMixin, UpdateView):
+class OrderUpdateView(
+    LoginRequiredMixin, _OrderCourierValidationMixin, DataMixin, UpdateView
+):
     """Редактирование заказа с помощью UpdateView."""
 
     model = Order
@@ -163,6 +171,9 @@ class OrderUpdateView(_OrderCourierValidationMixin, DataMixin, UpdateView):
     template_name = "orders/order_form.html"
     pk_url_kwarg = "order_id"
     success_url = reverse_lazy("orders:orders")
+
+    def get_queryset(self):
+        return Order.objects.filter(user=self.request.user)
 
     def form_valid(self, form):
         if not self._validate_courier_assignment(

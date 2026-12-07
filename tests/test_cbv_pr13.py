@@ -4,6 +4,7 @@ from datetime import datetime, timedelta
 
 import pytest
 from django.conf import settings
+from django.contrib.auth import get_user_model
 from django.core.management import call_command
 from django.db import connections
 from django.test import Client
@@ -23,13 +24,15 @@ from orders.views import (
 
 
 @pytest.fixture
-def orm_client(tmp_path, monkeypatch):
-    """Клиент Django с изолированной тестовой SQLite БД для ORM-тестов."""
-    test_db_path = str(tmp_path / "test_pr13.sqlite3")
-    monkeypatch.setitem(settings.DATABASES["default"], "NAME", test_db_path)
-    connections.close_all()
-    call_command("migrate", verbosity=0)
-
+def orm_client(db):
+    """Клиент Django с изолированной тестовой БД для ORM-тестов."""
+    user_model = get_user_model()
+    user = user_model.objects.create_user(
+        username="pr13_user",
+        email="pr13@example.com",
+        password="test_password123",
+        name="Тестовый пользователь ПР13",
+    )
     customer = Customer.objects.create(
         id=1, name="Иван Петров", phone="+7 900 111-22-33"
     )
@@ -39,6 +42,7 @@ def orm_client(tmp_path, monkeypatch):
     Order.objects.create(
         id=10,
         customer=customer,
+        user=user,
         courier=courier,
         distance_km=6.2,
         weight=7.4,
@@ -49,6 +53,7 @@ def orm_client(tmp_path, monkeypatch):
     Order.objects.create(
         id=11,
         customer=customer,
+        user=user,
         courier=None,
         distance_km=2.0,
         weight=1.0,
@@ -57,8 +62,9 @@ def orm_client(tmp_path, monkeypatch):
         created_at=timezone.make_aware(datetime(2026, 9, 9, 10, 0)),
     )
 
-    yield Client()
-    connections.close_all()
+    client = Client()
+    client.force_login(user)
+    return client
 
 
 def test_cbv_classes_inherit_datamixin():
@@ -73,10 +79,12 @@ def test_cbv_classes_inherit_datamixin():
 
 def test_order_list_pagination_and_filter(orm_client):
     customer = Customer.objects.get(pk=1)
+    user = get_user_model().objects.get(username="pr13_user")
     base_dt = timezone.make_aware(datetime(2026, 9, 10, 12, 0))
     for i in range(6):
         Order.objects.create(
             customer=customer,
+            user=user,
             distance_km=2.0,
             weight=1.5,
             goods_sum=500.0 + i,

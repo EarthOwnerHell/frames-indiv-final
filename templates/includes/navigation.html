@@ -14,5 +14,24 @@
             <a class="nav-link" href="{% url 'couriers:couriers' %}">Курьеры</a>
             <a class="nav-link" href="{% url 'orders:statistics' %}">Статистика</a>
         </div>
+        <div class="navbar-nav ms-auto align-items-center">
+            {% if user.is_authenticated %}
+                <span class="nav-link text-light">
+                    {{ user.name|default:user.username }}
+                    {% if is_manager %}
+                        <span class="badge bg-info text-dark ms-1">Менеджер</span>
+                    {% endif %}
+                </span>
+                <a class="nav-link" href="{% url 'users:profile' %}">Мой профиль</a>
+                <a class="nav-link" href="{% url 'users:password_change' %}">Сменить пароль</a>
+                <form method="post" action="{% url 'users:logout' %}" class="d-inline ms-2">
+                    {% csrf_token %}
+                    <button type="submit" class="btn btn-outline-light btn-sm">Выйти</button>
+                </form>
+            {% else %}
+                <a class="nav-link" href="{% url 'users:login' %}">Войти</a>
+                <a class="nav-link" href="{% url 'users:register' %}">Регистрация</a>
+            {% endif %}
+        </div>
     </div>
 </nav>

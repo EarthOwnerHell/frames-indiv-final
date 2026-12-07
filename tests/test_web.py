@@ -8,26 +8,25 @@ os.environ.setdefault("DJANGO_SETTINGS_MODULE", "delivery.settings")
 django.setup()
 
 from django.conf import settings  # noqa: E402
+from django.contrib.auth import get_user_model  # noqa: E402
 from django.core.management import call_command  # noqa: E402
 from django.db import connections  # noqa: E402
 from django.test import Client  # noqa: E402
-from django.test.utils import setup_test_environment  # noqa: E402
 from django.utils import timezone  # noqa: E402
 
 from couriers.models import Courier  # noqa: E402
 from orders.models import Customer, Order  # noqa: E402
 
-setup_test_environment()
-
 
 @pytest.fixture
-def client(tmp_path, monkeypatch):
-    """Клиент Django с изолированной тестовой SQLite БД для Django ORM."""
-    test_db_path = str(tmp_path / "test_orm.sqlite3")
-    monkeypatch.setitem(settings.DATABASES["default"], "NAME", test_db_path)
-    connections.close_all()
-    call_command("migrate", verbosity=0)
-
+def client(db):
+    """Клиент Django с изолированной тестовой БД для Django ORM."""
+    user = get_user_model().objects.create_user(
+        username="web_user",
+        email="web@example.com",
+        password="test_password123",
+        name="Веб Пользователь",
+    )
     customer = Customer.objects.create(
         id=1, name="Иван <b>Петров</b>", phone="+7 900 111-22-33"
     )
@@ -40,6 +39,7 @@ def client(tmp_path, monkeypatch):
     Order.objects.create(
         id=10,
         customer=customer,
+        user=user,
         courier=courier,
         distance_km=6.2,
         weight=7.4,
@@ -50,6 +50,7 @@ def client(tmp_path, monkeypatch):
     Order.objects.create(
         id=11,
         customer=customer,
+        user=user,
         courier=None,
         distance_km=2.0,
         weight=1.0,
@@ -58,8 +59,9 @@ def client(tmp_path, monkeypatch):
         created_at=timezone.make_aware(datetime(2026, 9, 9, 10, 0)),
     )
 
-    yield Client()
-    connections.close_all()
+    test_client = Client()
+    test_client.force_login(user)
+    return test_client
 
 
 @pytest.mark.parametrize("url", [

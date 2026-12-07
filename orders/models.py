@@ -2,6 +2,7 @@
 
 from datetime import timedelta
 
+from django.conf import settings
 from django.db import models
 from django.urls import reverse
 from django.utils import timezone
@@ -55,6 +56,14 @@ class Order(models.Model):
         related_name="orders",
         verbose_name="Клиент",
     )
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="orders",
+        verbose_name="Пользователь",
+    )
     courier = models.ForeignKey(
         Courier,
         on_delete=models.SET_NULL,
@@ -76,6 +85,9 @@ class Order(models.Model):
         verbose_name = "Заказ"
         verbose_name_plural = "Заказы"
         ordering = ["-created_at"]
+        permissions = [
+            ("cancel_order", "Может отменять любые заказы"),
+        ]
 
     def __str__(self) -> str:
         return f"Заказ #{self.pk} ({self.customer.name})"

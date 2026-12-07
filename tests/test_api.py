@@ -25,13 +25,9 @@ from models import Courier, Customer, Order  # noqa: E402
 
 
 @pytest.fixture
-def api_env(tmp_path, monkeypatch):
+def api_env(db, tmp_path, monkeypatch):
     """Изолированная БД приложения и БД пользователей Django."""
     cache.clear()
-    auth_db = str(tmp_path / "auth.sqlite3")
-    monkeypatch.setitem(settings.DATABASES["default"], "NAME", auth_db)
-    connections["default"].close()
-    call_command("migrate", verbosity=0)
 
     customer = Customer(1, "Анна Смирнова", "+7 900 111-22-33")
     busy_courier = Courier(2, "Марат", "велокурьер", is_free=False)
