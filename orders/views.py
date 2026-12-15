@@ -47,8 +47,6 @@ def order_from_row(row: sqlite3.Row) -> DomainOrder:
 
 
 class OrderListView(LoginRequiredMixin, DataMixin, ListView):
-    """Страница /orders/: список заказов с фильтрацией и пагинацией."""
-
     model = Order
     template_name = "orders/order_list.html"
     context_object_name = "orders"

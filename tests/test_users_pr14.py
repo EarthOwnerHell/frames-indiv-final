@@ -213,6 +213,41 @@ def test_order_access_isolation_between_users(
     assert foreign_edit.status_code == 404
 
 
+def test_user_cannot_edit_or_cancel_another_users_order(
+    authenticated_client, another_user, customer
+):
+    """Попытка POST-редактирования и отмены чужого заказа запрещена (404), данные не меняются."""
+    another_order = Order.objects.create(
+        customer=customer,
+        user=another_user,
+        courier=None,
+        distance_km=3.0,
+        weight=2.0,
+        goods_sum=500.0,
+        payment_is_online=True,
+        created_at=timezone.make_aware(datetime(2026, 9, 11, 10, 0)),
+    )
+
+    response = authenticated_client.post(
+        reverse("orders:order_update", kwargs={"order_id": another_order.pk}),
+        {
+            "customer": customer.pk,
+            "distance_km": 9.0,
+            "weight": 5.0,
+            "goods_sum": 9999.0,
+            "payment_is_online": False,
+            "is_cancelled": True,
+        },
+    )
+
+    another_order.refresh_from_db()
+    assert response.status_code == 404
+    assert another_order.goods_sum == 500.0
+    assert another_order.distance_km == 3.0
+    assert another_order.is_cancelled is False
+    assert another_order.status == "ожидает курьера"
+
+
 def test_order_create_assigns_current_user_on_server(
     authenticated_client, user, customer, courier
 ):

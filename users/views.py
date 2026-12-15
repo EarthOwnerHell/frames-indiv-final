@@ -9,22 +9,16 @@ from .models import User
 
 
 class RegisterView(CreateView):
-    """Регистрация нового пользователя."""
-
     form_class = CustomUserCreationForm
     template_name = "registration/register.html"
     success_url = reverse_lazy("users:register_done")
 
 
 class RegisterDoneView(TemplateView):
-    """Страница успешного завершения регистрации."""
-
     template_name = "registration/register_done.html"
 
 
 class ProfileUpdateView(LoginRequiredMixin, UpdateView):
-    """Просмотр и редактирование профиля текущего пользователя."""
-
     model = User
     form_class = UserProfileForm
     template_name = "registration/profile.html"

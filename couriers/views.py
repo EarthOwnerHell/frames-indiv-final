@@ -11,7 +11,6 @@ from .models import Courier
 
 
 class CourierListView(DataMixin, ListView):
-    """Страница /couriers/: список курьеров с пагинацией."""
 
     model = Courier
     template_name = "couriers/courier_list.html"
@@ -21,8 +20,7 @@ class CourierListView(DataMixin, ListView):
 
 
 class CourierDetailView(DataMixin, DetailView):
-    """Страница /couriers/<id>/: карточка курьера и его заказы или 404."""
-
+ 
     model = Courier
     template_name = "couriers/courier_detail.html"
     context_object_name = "courier"
@@ -41,7 +39,6 @@ class CourierDetailView(DataMixin, DetailView):
 
 
 class AvailableCouriersView(DataMixin, TemplateView):
-    """Страница /couriers/available/: подбор свободного курьера по весу."""
 
     template_name = "couriers/available.html"
     title_page = "Подбор курьера – Сервис доставки"
